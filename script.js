@@ -96,7 +96,6 @@ function showSlide(index) {
   const frame = document.createElement('div');
   frame.className = 'slideshow-frame';
   frame.dataset.pageIndex = index;
-  frame.style.setProperty('--slide-background', `url("${image.src}")`);
   frame.append(image);
 
   const previous = slideshow.querySelector('.slideshow-frame:last-child');
