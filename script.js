@@ -144,7 +144,6 @@ async function advanceSlides(player) {
   const { track } = player;
   if (player.preparing || track.classList.contains('is-sliding')) return;
 
-  const outgoing = track.firstElementChild;
   // Keep the visible pages in place until the upcoming image can be painted.
   player.preparing = true;
   const tail = await prepareUpcomingFrame(player);
@@ -154,7 +153,6 @@ async function advanceSlides(player) {
   if (!tail) return;
 
   track.append(tail);
-  track.style.setProperty('--slide-distance', `-${outgoing.getBoundingClientRect().height}px`);
   track.classList.add('is-sliding');
 }
 

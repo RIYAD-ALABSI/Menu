@@ -11,14 +11,23 @@
     .location-link { right: 15px; }
     .instagram-link { left: 15px; touch-action: manipulation; }
     .menu-page { width: 100%; height: auto; display: block; }
+    #menu-pages > .menu-page + .menu-page { border-top: 6px solid #000; }
     .menu-status { margin: 0; padding: 70px 16px 24px; text-align: center; font: 1rem system-ui, sans-serif; color: #31271f; }
     .slideshow-active { overflow: hidden; }
-    .slideshow { position: fixed; inset: 0; z-index: 5; overflow: hidden; pointer-events: none; background-color: #e8dfd4; }
-    .slideshow-track { height: 100%; }
-    .slideshow-frame { min-height: 50%; display: grid; align-items: center; }
-    .slideshow-frame > .menu-page { max-height: 100vh; max-height: 100dvh; object-fit: contain; }
+    .slideshow { position: fixed; inset: 0; z-index: 5; overflow: hidden; pointer-events: none; background-color: #e7ddd2; }
+    .slideshow-track, .slideshow-frame { height: 100%; }
+    .slideshow-frame { position: relative; }
+    .slideshow-frame > .menu-page { height: 100%; object-fit: contain; object-position: center; }
+    .slideshow-frame + .slideshow-frame::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto;
+      z-index: 1;
+      height: 6px;
+      background: #000;
+    }
     .slideshow-track.is-sliding { animation: slide-up 1.5s ease-in-out both; }
-    @keyframes slide-up { to { transform: translateY(var(--slide-distance)); } }
+    @keyframes slide-up { to { transform: translateY(-100%); } }
     @media (prefers-reduced-motion: reduce) {
       .slideshow-track.is-sliding { animation-duration: 1ms; }
     }
@@ -46,6 +55,6 @@
     <noscript><style>#menu-status { display: none; }</style></noscript>
   </div>
   <div id="menu-slideshow" class="slideshow" aria-hidden="true" hidden></div>
-  <script src="script.js?v=5" defer></script>
+  <script src="script.js?v=6" defer></script>
 </body>
 </html>
