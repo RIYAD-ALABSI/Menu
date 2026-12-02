@@ -44,8 +44,7 @@ const menuImages = [];
 let nextPage = 2;
 let loadingPages = false;
 let idleTimer;
-let slideshowTimer;
-let currentSlide = 0;
+let playback;
 
 function waitForImage(image) {
   if (image.complete) {
@@ -58,11 +57,21 @@ function waitForImage(image) {
   });
 }
 
+const firstImageReady = waitForImage(firstPage).then((image) => {
+  if (image) {
+    menuImages.push(image);
+    menuStatus.hidden = true;
+  } else {
+    firstPage.remove();
+  }
+});
+
 function loadPage(number) {
   const image = new Image();
   image.className = 'menu-page';
   image.alt = `الصفحة ${number} من المنيو`;
   image.decoding = 'async';
+  image.fetchPriority = 'low';
   image.src = `page${number}.png`;
   return waitForImage(image);
 }
@@ -78,68 +87,118 @@ async function preloadMorePages() {
       requests.push(loadPage(nextPage++));
     }
 
-    const images = (await Promise.all(requests)).filter(Boolean);
-    if (images.length > 0) {
-      menuImages.push(...images);
-      menuPages.append(...images);
-      break;
+    await firstImageReady;
+    let addedPage = false;
+    for (const request of requests) {
+      const image = await request;
+      if (!image) continue;
+      menuImages.push(image);
+      menuPages.append(image);
+      menuStatus.hidden = true;
+      addedPage = true;
     }
+    if (addedPage) break;
   }
 
   loadingPages = false;
-}
-
-function showSlide(index) {
-  const image = menuImages[index].cloneNode();
-  image.removeAttribute('id');
-  image.removeAttribute('fetchpriority');
-  const frame = document.createElement('div');
-  frame.className = 'slideshow-frame';
-  frame.dataset.pageIndex = index;
-  frame.append(image);
-
-  const previous = slideshow.querySelector('.slideshow-frame:last-child');
-  if (!previous) {
-    slideshow.replaceChildren(frame);
-    return;
-  }
-
-  // Move the outgoing and incoming pages together, including at the wrap.
-  const track = document.createElement('div');
-  track.className = 'slideshow-track';
-  track.append(previous, frame);
-  track.addEventListener('animationend', () => {
-    if (track.parentNode === slideshow) {
-      slideshow.replaceChildren(frame);
-    }
-  }, { once: true });
-  slideshow.replaceChildren(track);
-}
-
-function preloadNearSlideEnd() {
-  if (currentSlide >= menuImages.length - 2) {
+  if (nextPage <= lastPage && slideshow.hidden &&
+      menuPages.getBoundingClientRect().bottom < window.innerHeight) {
     void preloadMorePages();
   }
 }
 
-function startSlideshow() {
+async function prepareFrame(index) {
+  const image = menuImages[index].cloneNode();
+  image.removeAttribute('id');
+  image.removeAttribute('fetchpriority');
+  if (typeof image.decode === 'function') {
+    try {
+      await image.decode();
+    } catch {
+      return null;
+    }
+  } else if (!(await waitForImage(image))) {
+    return null;
+  }
+
+  const frame = document.createElement('div');
+  frame.className = 'slideshow-frame';
+  frame.dataset.pageIndex = index;
+  frame.append(image);
+  return frame;
+}
+
+function prepareUpcomingFrame(player) {
+  const nextIndex = Number(player.track.lastElementChild.dataset.pageIndex);
+  if (nextIndex >= menuImages.length - 2) void preloadMorePages();
+
+  const followingIndex = (nextIndex + 1) % menuImages.length;
+  if (player.upcomingIndex !== followingIndex) {
+    player.upcomingIndex = followingIndex;
+    player.upcomingFrame = prepareFrame(followingIndex);
+  }
+  return player.upcomingFrame;
+}
+
+async function advanceSlides(player) {
+  const { track } = player;
+  if (player.preparing || track.classList.contains('is-sliding')) return;
+
+  const outgoing = track.firstElementChild;
+  // Keep the visible pages in place until the upcoming image can be painted.
+  player.preparing = true;
+  const tail = await prepareUpcomingFrame(player);
+  if (playback !== player) return;
+  player.preparing = false;
+  player.upcomingIndex = undefined;
+  if (!tail) return;
+
+  track.append(tail);
+  track.style.setProperty('--slide-distance', `-${outgoing.getBoundingClientRect().height}px`);
+  track.classList.add('is-sliding');
+}
+
+async function startSlideshow() {
+  if (menuImages.length < 2) {
+    if (loadingPages || nextPage <= lastPage) {
+      void preloadMorePages();
+      idleTimer = setTimeout(startSlideshow, pageInterval);
+    }
+    return;
+  }
+
   const visibleIndex = menuImages.findIndex((image) =>
     image.getBoundingClientRect().bottom > window.innerHeight / 2
   );
-  currentSlide = visibleIndex < 0 ? menuImages.length - 1 : visibleIndex;
-  showSlide(currentSlide);
+  const firstIndex = visibleIndex < 0 ? menuImages.length - 1 : visibleIndex;
+  if (firstIndex >= menuImages.length - 2) void preloadMorePages();
+  const track = document.createElement('div');
+  track.className = 'slideshow-track';
+  const player = { track, preparing: false, timer: undefined };
+  playback = player;
+  const frames = await Promise.all([
+    prepareFrame(firstIndex),
+    prepareFrame((firstIndex + 1) % menuImages.length)
+  ]);
+  if (playback !== player) return;
+  if (frames.some((frame) => !frame)) {
+    playback = undefined;
+    idleTimer = setTimeout(startSlideshow, pageInterval);
+    return;
+  }
+
+  track.append(...frames);
+  track.addEventListener('animationend', (event) => {
+    if (playback !== player || event.target !== track) return;
+    track.firstElementChild.remove();
+    track.classList.remove('is-sliding');
+    void prepareUpcomingFrame(player);
+  });
+  slideshow.replaceChildren(track);
   document.documentElement.classList.add('slideshow-active');
   slideshow.hidden = false;
-  preloadNearSlideEnd();
-
-  slideshowTimer = setInterval(() => {
-    const nextIndex = (currentSlide + 1) % menuImages.length;
-    if (nextIndex !== currentSlide) {
-      currentSlide = nextIndex;
-      showSlide(currentSlide);
-    }
-    preloadNearSlideEnd();
-  }, pageInterval);
+  void prepareUpcomingFrame(player);
+  player.timer = setInterval(() => void advanceSlides(player), pageInterval);
 }
 
 function restartIdleTimer() {
@@ -148,12 +207,13 @@ function restartIdleTimer() {
 }
 
 function returnToManual() {
+  clearInterval(playback?.timer);
+  playback = undefined;
   if (!slideshow.hidden) {
-    clearInterval(slideshowTimer);
     const visibleFrame = Array.from(slideshow.querySelectorAll('.slideshow-frame')).find((frame) =>
       frame.getBoundingClientRect().bottom > window.innerHeight / 2
-    );
-    const visibleIndex = visibleFrame ? Number(visibleFrame.dataset.pageIndex) : currentSlide;
+    ) ?? slideshow.querySelector('.slideshow-frame');
+    const visibleIndex = Number(visibleFrame.dataset.pageIndex);
     slideshow.hidden = true;
     slideshow.replaceChildren();
     document.documentElement.classList.remove('slideshow-active');
@@ -163,20 +223,15 @@ function returnToManual() {
 }
 
 async function startMenu() {
-  const image = await waitForImage(firstPage);
-  if (image) {
-    menuImages.push(image);
-  } else {
-    firstPage.remove();
-    await preloadMorePages();
+  const preload = preloadMorePages();
+  await firstImageReady;
+  if (menuImages.length === 0) {
+    await preload;
     if (menuImages.length === 0) {
       menuStatus.textContent = 'تعذّر تحميل المنيو. أعد تحميل الصفحة للمحاولة مرة أخرى.';
       return;
     }
   }
-  menuStatus.hidden = true;
-
-  void preloadMorePages();
   restartIdleTimer();
 
   for (const event of ['pointerdown', 'wheel', 'keydown']) {
@@ -184,7 +239,7 @@ async function startMenu() {
   }
   window.addEventListener('scroll', () => {
     if (!slideshow.hidden) return;
-    restartIdleTimer();
+    returnToManual();
     if (menuPages.getBoundingClientRect().bottom < window.innerHeight * 2) {
       void preloadMorePages();
     }
